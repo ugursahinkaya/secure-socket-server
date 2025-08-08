@@ -3,7 +3,7 @@ import { CryptoLib } from "@ugursahinkaya/crypto-lib";
 import { ExtWebSocket } from "./index.js";
 
 export class ChatConsumer {
-  user?: Record<string, any> & { username: string };
+  user?: Record<string, any> & { userName: string };
   publicKey?: ArrayBuffer;
   isAlive: boolean;
   lastSeen: Date;
@@ -15,7 +15,7 @@ export class ChatConsumer {
     public socket: ExtWebSocket,
     private whoIs: (
       queryToken: string
-    ) => Promise<{ username?: string; error?: string }>
+    ) => Promise<{ userName?: string; error?: string }>
   ) {
     this.isAlive = true;
     this.lastSeen = new Date();
@@ -28,8 +28,7 @@ export class ChatConsumer {
   async messageHandler(message: Buffer) {
     this.lastSeen = new Date();
     await Promise.all(this.promises);
-    if (!this.user?.username || !this.crypto) {
-      console.log("Consumer is invalid. Closing socket");
+    if (!this.user?.userName || !this.crypto) {
       return Promise.reject({ code: 1002, reason: "invalid error" });
     }
     if (!this.hasSecret) {
@@ -37,26 +36,24 @@ export class ChatConsumer {
       return;
     } else {
       const decrypted = (await this.crypto.decryptBuffer(
-        message,
+        ArrayBuffer.prototype.slice.call(message.buffer, message.byteOffset, message.byteOffset + message.byteLength),
         true,
-        this.user.username
+        this.user.userName
       )) as unknown as SocketPayload<any>;
       return decrypted;
     }
   }
   async setSalt(salt: ArrayBufferLike) {
-    if (!this.user?.username || !this.crypto) {
-      console.log("Consumer is invalid. Closing socket");
+    if (!this.user?.userName || !this.crypto) {
       return Promise.reject({ code: 1002, reason: "invalid error" });
     }
-    await this.crypto.setSecretSalt(this.user.username, salt);
+    await this.crypto.setSecretSalt(this.user.userName, salt);
   }
   async encrypt(message: string) {
-    if (!this.user?.username || !this.crypto) {
-      console.log("Consumer is invalid. Closing socket");
+    if (!this.user?.userName || !this.crypto) {
       return Promise.reject({ code: 1002, reason: "invalid error" });
     }
-    const res = await this.crypto.encrypt(message, this.user.username);
+    const res = await this.crypto.encrypt(message, this.user.userName);
     return res;
   }
 
@@ -69,12 +66,12 @@ export class ChatConsumer {
 
   async importPublicKey(publicKey: Buffer) {
     const promise = new Promise<void>((resolve, reject) => {
-      if (!this.user?.username || !this.crypto) {
+      if (!this.user?.userName || !this.crypto) {
         reject({ code: 1002, reason: "invalid error" });
         return;
       }
       this.crypto
-        .importPublicKey(publicKey, this.user.username)
+        .importPublicKey(publicKey, this.user.userName)
         .then(() => {
           this.hasSecret = true;
           resolve();
@@ -90,19 +87,19 @@ export class ChatConsumer {
   async init() {
     await Promise.all(this.promises);
     const whoIsRes = (await this.whoIs(this.queryToken)) as unknown as {
-      username: string;
+      userName: string;
       error?: string;
     };
     if (whoIsRes.error) {
       this.socket.close(1002, "invalid token");
       return;
     }
-    const username = whoIsRes.username;
-    if (!username) {
+    const userName = whoIsRes.userName;
+    if (!userName) {
       return;
     }
     this.user = whoIsRes;
-    await this.generateKey(username);
-    this.publicKey = await this.crypto?.exportKey(username);
+    await this.generateKey(userName);
+    this.publicKey = await this.crypto?.exportKey(userName);
   }
 }

@@ -4,13 +4,13 @@ import { ChatConsumer } from "./chat-consumer.js";
 import { base64ToArrayBuffer } from "@ugursahinkaya/utils";
 import { SecureAuth } from "@ugursahinkaya/secure-auth";
 import { LogLevel } from "@ugursahinkaya/shared-types";
-import { SecureSocketPlugin } from "./fastify-plugin.js";
+import { SecureSocketServerPlugin } from "./fastify-plugin.js";
 export interface ExtWebSocket extends WebSocket {
   consumer: ChatConsumer;
 }
-export class SecureSocket {
+export class SecureSocketServer {
   consumers = new Map<string, ChatConsumer>();
-  usernames = new Map<string, string>();
+  userNames = new Map<string, string>();
   server?: Server<typeof IncomingMessage, typeof ServerResponse>;
   wss?: WebSocketServer;
   authApi?: SecureAuth<any>;
@@ -30,6 +30,8 @@ export class SecureSocket {
     }
     if (args.authProvider) {
       this.authProvider = args.authProvider;
+    } else if (process.env.AUTH_PROVIDER) {
+      this.authProvider = process.env.AUTH_PROVIDER;
     }
     if (this.authProvider) {
       const loginOrRegister = async () => {
@@ -42,26 +44,31 @@ export class SecureSocket {
         this.refreshToken = token;
       };
       this.authApi = new SecureAuth(
-        this.authProvider,
         {
-          getRefreshToken,
-          saveRefreshToken,
-          loginOrRegister,
-        },
-        args.logLevel ?? "error"
+          authUrl: this.authProvider,
+          operations: {
+            getRefreshToken,
+            saveRefreshToken,
+            loginOrRegister,
+          },
+          logLevel: args.logLevel ?? "error"
+        }
       );
       this.whoIs = this.authApi.whoIs;
     }
-    if (!args.whoIs ?? !this.authApi?.whoIs) {
-      throw new Error("Provide whoIs fn or authProvider url()");
+    if (!args.whoIs && !this.authApi?.whoIs) {
+      throw new Error(
+        "Provide whoIs function or authProvider url for validate user authorization"
+      );
+    } else {
+      this.whoIs = this.authApi?.whoIs ?? args.whoIs!;
     }
-    this.whoIs = args.whoIs ?? this.authApi?.whoIs;
   }
   init(port?: number) {
     if (port) {
       this.server = createServer();
       this.server.listen(port, () => {
-        console.log("Server is listening on port 8080");
+        console.log("Server is listening on port", port);
       });
       this.wss = new WebSocketServer({ server: this.server });
     } else {
@@ -74,28 +81,22 @@ export class SecureSocket {
         const queryToken = req.url?.replace("ws", "").replaceAll("/", "");
 
         if (!queryToken) {
-          console.log("queryToken is undefined closing socket");
           ws.close(1002, "missed queryToken"); // protocol error code
           return;
         }
         ws.consumer =
           this.consumers.get(queryToken) ??
           new ChatConsumer(queryToken, ws, this.whoIs);
-        if (!ws.consumer.user?.username) {
+        if (!ws.consumer.user?.userName) {
           await ws.consumer.init();
         }
-        console.log(ws.consumer.user?.username, "connected");
 
-        if (ws.consumer.user?.username === undefined) {
-          console.log(
-            "Consumer is invalid. Closing socket",
-            ws.consumer.user?.username
-          );
+        if (ws.consumer.user?.userName === undefined) {
           ws.close(1008, "invalid user"); // policy error code
           return false;
         }
         this.consumers.set(queryToken, ws.consumer);
-        this.usernames.set(ws.consumer.user?.username, queryToken);
+        this.userNames.set(ws.consumer.user?.userName, queryToken);
         ws.send(ws.consumer.publicKey!);
 
         ws.on("pong", () => {
@@ -137,7 +138,7 @@ export class SecureSocket {
               }
               return;
             }
-            const receiver = this.usernames.get(decrypted.receiver);
+            const receiver = this.userNames.get(decrypted.receiver);
             if (!receiver) {
               const [ciphertext, iv] = await ws.consumer.encrypt(
                 JSON.stringify({
@@ -157,7 +158,7 @@ export class SecureSocket {
               const [ciphertext, iv] = await receiverConsumerObj.encrypt(
                 JSON.stringify({
                   body: decrypted.body,
-                  sender: ws.consumer.user?.username,
+                  sender: ws.consumer.user?.userName,
                   receiver: decrypted.receiver,
                   sent: new Date(),
                   process: decrypted.process,
@@ -177,7 +178,6 @@ export class SecureSocket {
 
         ws.on("close", () => {
           this.consumers.delete(queryToken);
-          console.log("Client disconnected");
         });
         return true;
       }
@@ -207,9 +207,6 @@ export class SecureSocket {
             if (!err) {
               return;
             }
-            console.log(
-              `ping error on ${extWs.consumer.user?.username} connection : ${err}`
-            );
             ws.close(1002, "ping error");
           });
         }
@@ -222,4 +219,4 @@ export class SecureSocket {
     return this.wss;
   }
 }
-export { SecureSocketPlugin };
+export { SecureSocketServerPlugin };

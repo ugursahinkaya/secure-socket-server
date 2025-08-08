@@ -1,36 +1,39 @@
 import { LogLevel } from "@ugursahinkaya/shared-types";
+import { SecureAuth } from "@ugursahinkaya/secure-auth";
 import { FastifyInstance } from "fastify";
-import { SecureSocket } from "src";
+import { SecureSocketServer } from "./index.js";
 
-export function SecureSocketPlugin(
+export function SecureSocketServerPlugin(
   fastify: FastifyInstance,
   options: {
     logLevel?: LogLevel;
+    authProvider?: string;
   },
   done: Function
 ) {
-  const secureSocket = new SecureSocket({
-    whoIs: (queryToken) => {
-      return Promise.resolve({ username: queryToken });
-    },
+  const _fastify = fastify as { secureAuth?: SecureAuth<any> };
+  let whoIs;
+  if (!options.authProvider && _fastify.secureAuth) {
+    whoIs = _fastify.secureAuth.whoIs;
+  }
+  const secureSocketServer = new SecureSocketServer({
     logLevel: options.logLevel,
+    whoIs,
+    authProvider: options.authProvider,
   });
   fastify.server.on("upgrade", async (request, socket, head) => {
     if (!request.url) {
       socket.destroy();
       return;
     }
-    console.log("upgrade", request.url);
     const regex = /^\/ws\/.+$/;
 
-    if (regex.test(request.url) && (await secureSocket.init())) {
-      console.log("handling socket");
-      secureSocket.wss?.handleUpgrade(request, socket, head, (ws) => {
-        secureSocket.wss?.emit("connection", ws, request);
+    if (regex.test(request.url) && secureSocketServer.init()) {
+      secureSocketServer.wss?.handleUpgrade(request, socket, head, (ws) => {
+        secureSocketServer.wss?.emit("connection", ws, request);
       });
     } else {
-      console.log("destroying socket");
-      socket.destroy(); // Geçersiz istekleri yok say
+      socket.destroy();
     }
   });
   done();
